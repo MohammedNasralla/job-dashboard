@@ -1,0 +1,8 @@
+---
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { ProfileSettingsPage } from '@/components/settings/ProfileSettings';
+---
+
+<DashboardLayout title="Session">
+  <ProfileSettingsPage client:load />
+</DashboardLayout>

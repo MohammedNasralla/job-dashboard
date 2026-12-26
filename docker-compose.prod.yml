@@ -1,0 +1,103 @@
+# ===========================================
+# JOBDASH DASHBOARD - PRODUCTION DEPLOYMENT
+# ===========================================
+#
+# Deploy via Portainer, Docker Compose, or any container orchestrator.
+# Images are automatically built by GitHub Actions for amd64 and arm64.
+#
+# Quick start:
+#   1. Copy .env.example to .env and configure
+#   2. docker compose -f docker-compose.prod.yml up -d
+#
+# For Portainer:
+#   1. Create a new Stack
+#   2. Upload this file or paste contents
+#   3. Add environment variables in the Portainer UI
+#
+# Required Environment Variables:
+#   CLOUDFLARE_TUNNEL_TOKEN - Cloudflare tunnel token
+#
+# Optional Environment Variables:
+#   DASHBOARD_IMAGE         - Docker image (default: ghcr.io/your-org/jobdash-dashboard:latest)
+#   PUBLIC_API_URL          - Backend API URL
+#   PUBLIC_WS_URL           - Backend WebSocket URL (default: derived from PUBLIC_API_URL)
+#   PUBLIC_TURNSTILE_SITE_KEY - Cloudflare Turnstile key for the email sign-in form
+#   PUBLIC_SENTRY_DSN       - Sentry DSN for error tracking
+#
+# Cloudflare Tunnel Routes (configure in Zero Trust dashboard):
+#   - dashboard.example.invalid -> http://dashboard:4321
+#
+# Healthcheck note:
+#   Always probe 127.0.0.1 (not localhost). Alpine wget may resolve
+#   localhost via IPv6 while the Node server binds IPv4 only.
+
+services:
+  # ===========================================
+  # JobDash Dashboard
+  # ===========================================
+  dashboard:
+    image: ${DASHBOARD_IMAGE:-ghcr.io/your-org/jobdash-dashboard:latest}
+    container_name: jobdash_dashboard
+    restart: unless-stopped
+    environment:
+      # Server
+      HOST: 0.0.0.0
+      PORT: 4321
+      NODE_ENV: production
+
+      # API Configuration
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-https://api.example.invalid}
+      PUBLIC_WS_URL: ${PUBLIC_WS_URL:-}
+
+      # Feature Flags
+      PUBLIC_ENABLE_WORKFLOWS: ${PUBLIC_ENABLE_WORKFLOWS:-true}
+      PUBLIC_ENABLE_SCHEDULES: ${PUBLIC_ENABLE_SCHEDULES:-true}
+
+      # Cloudflare Turnstile for the email sign-in form (optional): public site key
+      PUBLIC_TURNSTILE_SITE_KEY: ${PUBLIC_TURNSTILE_SITE_KEY:-}
+
+      # Error Tracking (optional)
+      PUBLIC_SENTRY_DSN: ${PUBLIC_SENTRY_DSN:-}
+      PUBLIC_SENTRY_ENVIRONMENT: ${PUBLIC_SENTRY_ENVIRONMENT:-production}
+
+      # Analytics (optional)
+      PUBLIC_ENABLE_ANALYTICS: ${PUBLIC_ENABLE_ANALYTICS:-false}
+
+      # Reverse proxy (optional): true only behind a proxy that rewrites Host and sets
+      # X-Forwarded-Host itself
+      TRUST_FORWARDED_HOST: ${TRUST_FORWARDED_HOST:-false}
+    healthcheck:
+      # Explicit IPv4 + application endpoint (matches Dockerfile intent)
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "require('http').get('http://127.0.0.1:4321/api/config', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - jobdash-network
+
+  # ===========================================
+  # Cloudflare Tunnel (Zero Trust Access)
+  # ===========================================
+  # Routes traffic to dashboard without exposing ports
+  # Configure routes in Cloudflare Zero Trust dashboard:
+  #   - dashboard.yourdomain.com -> http://dashboard:4321
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: jobdash_dashboard_cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - dashboard
+    networks:
+      - jobdash-network
+
+networks:
+  jobdash-network:
+    driver: bridge

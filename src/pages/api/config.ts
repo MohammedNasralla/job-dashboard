@@ -1,0 +1,153 @@
+/**
+ * Runtime Configuration Endpoint
+ *
+ * Exposes safe, non-secret runtime values to the browser.
+ * API/WS URLs and feature flags are consumed after client bootstrap.
+ */
+import type { APIRoute } from 'astro';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+export const prerender = false;
+
+export interface RuntimeConfig {
+  apiUrl: string;
+  wsUrl: string;
+  sentryDsn?: string;
+  sentryEnvironment?: string;
+  sentryRelease?: string;
+  enableWorkflows?: boolean;
+  enableSchedules?: boolean;
+  enableAnalytics?: boolean;
+  /** Public Cloudflare Turnstile key: the email sign-in form shows the challenge when it is set */
+  turnstileSiteKey?: string;
+  /** Package / image version (e.g. 0.1.60) */
+  version?: string;
+  /** Source commit SHA injected at image build time */
+  commit?: string;
+  /** Environment label (non-secret) */
+  environment?: string;
+}
+
+let packageVersion: string | undefined;
+
+function resolvePackageVersion(): string {
+  packageVersion ??= readPackageVersion();
+  return packageVersion;
+}
+
+function readPackageVersion(): string {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    // dist/server/pages/api → repo root package.json in container is /app/package.json
+    const candidates = [
+      join(process.cwd(), 'package.json'),
+      join(here, '../../../../package.json'),
+      join(here, '../../../../../package.json'),
+    ];
+    for (const path of candidates) {
+      try {
+        const pkg = JSON.parse(readFileSync(path, 'utf8')) as { version?: string };
+        if (pkg.version) return pkg.version;
+      } catch {
+        // try next
+      }
+    }
+  } catch {
+    // fall through
+  }
+  return process.env.APP_VERSION || '0.0.0-dev';
+}
+
+const DEFAULT_API_URL = 'https://api.example.invalid';
+const DEFAULT_WS_URL = 'wss://api.example.invalid';
+
+/** True when `value` is exactly the hosted default URL (scheme and host, no path or query). */
+function isHostedDefault(value: string, defaultUrl: string): boolean {
+  try {
+    const candidate = new URL(value);
+    const hosted = new URL(defaultUrl);
+    return (
+      candidate.protocol === hosted.protocol &&
+      candidate.host === hosted.host &&
+      candidate.pathname === '/' &&
+      !candidate.search &&
+      !candidate.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** True when `apiUrl` is a parseable URL whose host is not the hosted API host. */
+function isNonDefaultApiHost(apiUrl: string): boolean {
+  try {
+    return new URL(apiUrl).host !== new URL(DEFAULT_API_URL).host;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * WebSocket base URL for a deployment. An explicit PUBLIC_WS_URL wins; otherwise it is
+ * derived from the API URL (https -> wss, http -> ws) so a deployment that only sets
+ * PUBLIC_API_URL never sends session tokens to the hosted default host.
+ *
+ * A PUBLIC_WS_URL equal to the hosted default is treated as unset when PUBLIC_API_URL
+ * points at another host: older images, compose files and manifests baked the hosted WS
+ * URL in as a default, so it says nothing about what the operator chose. The hosted
+ * dashboard (hosted API host, or no URL set at all) still gets the hosted WS URL.
+ */
+export function resolveWsUrl(apiUrl: string | undefined, wsUrl: string | undefined): string {
+  const explicitWsUrl =
+    wsUrl && !(apiUrl && isNonDefaultApiHost(apiUrl) && isHostedDefault(wsUrl, DEFAULT_WS_URL))
+      ? wsUrl
+      : undefined;
+  if (explicitWsUrl) return explicitWsUrl;
+  if (apiUrl) {
+    try {
+      const u = new URL(apiUrl);
+      const path = u.pathname.replace(/\/+$/, '');
+      if (u.protocol === 'https:') return `wss://${u.host}${path}`;
+      if (u.protocol === 'http:') return `ws://${u.host}${path}`;
+    } catch {
+      // fall through to the default
+    }
+  }
+  return DEFAULT_WS_URL;
+}
+
+/** What this deployment tells the browser, from the environment of the process. */
+export function readRuntimeConfig(): RuntimeConfig {
+  const version = process.env.APP_VERSION || resolvePackageVersion();
+  const commit = process.env.SOURCE_COMMIT || process.env.GIT_COMMIT || 'unknown';
+  const environment = process.env.PUBLIC_SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'production';
+
+  return {
+    apiUrl: process.env.PUBLIC_API_URL || DEFAULT_API_URL,
+    wsUrl: resolveWsUrl(process.env.PUBLIC_API_URL, process.env.PUBLIC_WS_URL),
+    sentryDsn: process.env.PUBLIC_SENTRY_DSN || undefined,
+    sentryEnvironment: environment,
+    sentryRelease: process.env.PUBLIC_SENTRY_RELEASE || `${version}+${commit.slice(0, 12)}`,
+    enableWorkflows: process.env.PUBLIC_ENABLE_WORKFLOWS !== 'false',
+    enableSchedules: process.env.PUBLIC_ENABLE_SCHEDULES !== 'false',
+    enableAnalytics: process.env.PUBLIC_ENABLE_ANALYTICS === 'true',
+    turnstileSiteKey: process.env.PUBLIC_TURNSTILE_SITE_KEY?.trim() || undefined,
+    version,
+    commit,
+    environment,
+  };
+}
+
+export const GET: APIRoute = () => {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    // Short browser cache only — deployment config must not stick for hours behind CDN
+    'Cache-Control': 'private, max-age=60, must-revalidate',
+  });
+  return new Response(JSON.stringify(readRuntimeConfig()), {
+    status: 200,
+    headers,
+  });
+};

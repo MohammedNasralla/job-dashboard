@@ -1,0 +1,13 @@
+# Job Dashboard
+# https://dashboard.example.invalid
+
+User-agent: *
+Allow: /
+Disallow: /dashboard/
+Disallow: /jobs/
+Disallow: /queues/
+Disallow: /workers/
+Disallow: /schedules/
+Disallow: /workflows/
+Disallow: /settings/
+

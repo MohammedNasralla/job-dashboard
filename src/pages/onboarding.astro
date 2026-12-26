@@ -1,0 +1,11 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { OnboardingShell } from '@/components/auth/OnboardingShell';
+---
+
+<BaseLayout
+  title="Create Organization"
+  description="Create a new organization on Job Dashboard. Set up your job queue management system."
+>
+  <OnboardingShell client:load />
+</BaseLayout>

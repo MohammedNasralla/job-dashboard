@@ -1,0 +1,12 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { AdminOrganizationDetailShell } from '@/components/admin/AdminShells';
+
+export const prerender = false;
+
+const { id } = Astro.params;
+---
+
+<BaseLayout title="Organization Detail - Admin" noindex={true}>
+  <AdminOrganizationDetailShell client:load orgId={id!} />
+</BaseLayout>

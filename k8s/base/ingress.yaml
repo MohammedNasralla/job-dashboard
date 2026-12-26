@@ -1,0 +1,34 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jobdash-dashboard
+  labels:
+    app.kubernetes.io/name: jobdash-dashboard
+    app.kubernetes.io/component: frontend
+  annotations:
+    # Nginx Ingress Controller annotations
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+    # No header snippet: the dashboard sends its own security headers, and ingress-nginx refuses
+    # snippets unless they are switched on.
+    # TLS with cert-manager
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - dashboard.example.invalid
+      secretName: jobdash-dashboard-tls
+  rules:
+    - host: dashboard.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: jobdash-dashboard
+                port:
+                  name: http

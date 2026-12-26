@@ -1,0 +1,8 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { AdminDashboardShell } from '@/components/admin/AdminShells';
+---
+
+<BaseLayout title="Admin Dashboard" noindex={true}>
+  <AdminDashboardShell client:load />
+</BaseLayout>
